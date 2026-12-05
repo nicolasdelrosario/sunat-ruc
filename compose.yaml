@@ -1,0 +1,38 @@
+services:
+  api:
+    build: .
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      API_TOKEN: ${API_TOKEN:-}
+      REDIS_ADDR: redis:6379
+      SUNAT_CACHE_TTL: ${SUNAT_CACHE_TTL:-24h}
+      SUNAT_TIMEOUT: ${SUNAT_TIMEOUT:-30s}
+      SUNAT_RETRIES: ${SUNAT_RETRIES:-1}
+      SUNAT_ONLINE: ${SUNAT_ONLINE:-true}
+      SUNAT_GATEWAY_URL: ${SUNAT_GATEWAY_URL:-}
+      SUNAT_GATEWAY_API_KEY: ${SUNAT_GATEWAY_API_KEY:-}
+      PADRON_ARCHIVE_DIR: ${PADRON_ARCHIVE_DIR:-}
+    ports:
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8080}:8080"
+    volumes:
+      - padron:/data
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/sunat-ruc", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  padron:

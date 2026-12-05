@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+.DS_Store
+/.agents/
+/flows.json
+/prueba-ruc-*.csv
+/compose.override.yaml
+/compose.override.yml
+/data/
+/sunat-ruc
