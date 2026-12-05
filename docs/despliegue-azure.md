@@ -4,7 +4,7 @@ En una VM Linux, Docker Compose levanta la API y Redis. Un disco de datos admini
 
 ## Preparar la máquina y el disco
 
-1. Crea una VM Ubuntu con acceso por SSH, instala Docker Engine con el complemento Compose y copia el proyecto a la VM. La API necesita salida HTTPS hacia SUNAT y, si lo configuras, hacia el gateway. [Crear una VM Linux en Azure](https://learn.microsoft.com/es-es/azure/virtual-machines/linux/quick-create-portal) · [Instalar Docker en Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
+1. Crea una VM Ubuntu con acceso por SSH, instala Docker Engine con el complemento Compose y copia el proyecto a la VM. La API necesita salida HTTPS hacia SUNAT para descargar el padrón y consultar el detalle de cada RUC. [Crear una VM Linux en Azure](https://learn.microsoft.com/es-es/azure/virtual-machines/linux/quick-create-portal) · [Instalar Docker en Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
 2. Conecta un disco de datos administrado, móntalo en `/srv/ruc-peru` y configura su montaje por UUID en `/etc/fstab` para que persista tras un reinicio. El padrón medido ocupa **1,7 GiB**. Al actualizar conviven dos copias de SQLite y los dos ZIP. Un disco dedicado de **16 GiB** deja margen para ese tamaño de referencia. [Montar un disco administrado](https://learn.microsoft.com/es-es/azure/virtual-machines/linux/disks-format-mount-data-disks-linux)
 3. Comprueba el montaje antes de crear el directorio que utilizará la API.
 
@@ -33,7 +33,7 @@ En una instalación nueva, la API descargará el padrón. Si migras una instalac
 test -e .env || (umask 077 && cp .env.example .env)
 ```
 
-En `.env`, conserva `API_BIND=127.0.0.1` y `API_PORT=8080`. Puedes dejar `API_TOKEN` vacío para generar un token o configurar el de tus clientes. Para habilitar el respaldo, define `SUNAT_GATEWAY_URL` y `SUNAT_GATEWAY_API_KEY` juntos. Guarda los valores reales de producción solo en la VM o en tu gestor de secretos.
+En `.env`, conserva `API_BIND=127.0.0.1` y `API_PORT=8080`. Puedes dejar `API_TOKEN` vacío para generar un token o configurar el de tus clientes. Guarda el token de producción en la VM o en tu gestor de secretos.
 
 ```sh
 docker compose config --quiet

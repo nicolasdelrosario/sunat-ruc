@@ -16,17 +16,15 @@ import (
 )
 
 type api struct {
-	token          string
-	padron         *padron
-	cache          detailCache
-	online         func(context.Context, string) sunatResult
-	gateway        func(context.Context, string) sunatResult
-	ttl            time.Duration
-	timeout        time.Duration
-	limiter        *semaphore.Weighted
-	group          singleflight.Group
-	backoff        atomic.Pointer[time.Time]
-	gatewayBackoff atomic.Pointer[time.Time]
+	token   string
+	padron  *padron
+	cache   detailCache
+	online  func(context.Context, string) sunatResult
+	ttl     time.Duration
+	timeout time.Duration
+	limiter *semaphore.Weighted
+	group   singleflight.Group
+	backoff atomic.Pointer[time.Time]
 }
 
 type detail struct {
@@ -57,7 +55,7 @@ func (a *api) handler() http.Handler {
 		if snap == nil {
 			status = http.StatusServiceUnavailable
 		}
-		writeJSON(w, status, map[string]any{"estado": state, "padron": snap, "consulta_en_linea": a.online != nil || a.gateway != nil})
+		writeJSON(w, status, map[string]any{"estado": state, "padron": snap, "consulta_en_linea": a.online != nil})
 	})
 	mux.HandleFunc("GET /v1/ruc/{ruc}", a.lookup)
 	return mux
@@ -189,53 +187,31 @@ func (a *api) details(ctx context.Context, ruc string, inPadron bool) cacheEntry
 	if now.Sub(oldest) >= staleTTL {
 		entry = cacheEntry{}
 	}
-	direct := captureSource{"sunat", ruc + ":reintento", a.online, &a.backoff}
-	retry, err := a.cache.read(ctx, direct.retryKey)
+	retryKey := ruc + ":reintento"
+	retry, err := a.cache.read(ctx, retryKey)
 	if err != nil {
 		return entry
 	}
 	if !inPadron && now.Before(retry.AbsentUntil) {
 		return cacheEntry{AbsentUntil: retry.AbsentUntil}
 	}
-	if fresh {
-		return entry
-	}
-	var sources []captureSource
-	if direct.ready(retry, now) {
-		sources = append(sources, direct)
-	}
-	if a.gateway != nil {
-		gateway := captureSource{"gateway", ruc + ":gateway:reintento", a.gateway, &a.gatewayBackoff}
-		if retry, err := a.cache.read(ctx, gateway.retryKey); err == nil && gateway.ready(retry, now) {
-			sources = append(sources, gateway)
-		}
-	}
-	if len(sources) == 0 || !a.limiter.TryAcquire(1) {
+	if fresh || a.online == nil || now.Before(retry.RetryAt) || !a.limiter.TryAcquire(1) {
 		return entry
 	}
 	defer a.limiter.Release(1)
-	for i, source := range sources {
-		if ctx.Err() != nil {
-			break
-		}
-		if pause := source.backoff.Load(); pause != nil && time.Now().Before(*pause) {
-			continue
-		}
-		result := source.fetch(ctx, ruc, i+1 < len(sources))
-		now = time.Now()
-		source.recordPause(result, now)
-		retry = cacheEntry{RetryAt: now.Add(min(5*time.Minute, a.ttl))}
-		if source.name == "sunat" && result.absent && result.failure == "" {
-			retry.AbsentUntil = retry.RetryAt
-			a.save(ctx, source.retryKey, retry)
-			if !inPadron {
-				return retry
-			}
-			continue
-		}
+	if pause := a.backoff.Load(); ctx.Err() != nil || (pause != nil && time.Now().Before(*pause)) {
+		return entry
+	}
+	result := a.online(ctx, ruc)
+	now = time.Now()
+	a.recordPause(result, now)
+	retry = cacheEntry{RetryAt: now.Add(min(5*time.Minute, a.ttl))}
+	if result.absent && result.failure == "" {
+		retry.AbsentUntil = retry.RetryAt
+	} else {
 		capture := cacheEntry{Sections: result.sections}
 		at := capture.captureTime(ruc, now)
-		if result.failure == "" && !result.absent && !at.IsZero() && now.Sub(at) < staleTTL {
+		if result.failure == "" && !at.IsZero() && now.Sub(at) < staleTTL {
 			if at.After(oldest) {
 				entry, oldest = capture, at
 				a.save(ctx, ruc, entry)
@@ -247,9 +223,12 @@ func (a *api) details(ctx context.Context, ruc string, inPadron bool) cacheEntry
 			if result.failure == "" {
 				result.stage, result.failure = "validacion", "captura_invalida"
 			}
-			log.Printf("Consulta incompleta fuente=%s etapa=%s causa=%s http=%d", source.name, result.stage, result.failure, result.httpStatus)
+			log.Printf("Consulta incompleta fuente=sunat etapa=%s causa=%s http=%d", result.stage, result.failure, result.httpStatus)
 		}
-		a.save(ctx, source.retryKey, retry)
+	}
+	a.save(ctx, retryKey, retry)
+	if !inPadron && !retry.AbsentUntil.IsZero() {
+		return retry
 	}
 	if time.Since(oldest) >= staleTTL {
 		return cacheEntry{}
@@ -257,34 +236,14 @@ func (a *api) details(ctx context.Context, ruc string, inPadron bool) cacheEntry
 	return entry
 }
 
-type captureSource struct {
-	name, retryKey string
-	query          func(context.Context, string) sunatResult
-	backoff        *atomic.Pointer[time.Time]
-}
-
-func (s captureSource) ready(retry cacheEntry, now time.Time) bool {
-	pause := s.backoff.Load()
-	return s.query != nil && !now.Before(retry.RetryAt) && (pause == nil || !now.Before(*pause))
-}
-
-func (s captureSource) fetch(ctx context.Context, ruc string, hasFallback bool) sunatResult {
-	if deadline, ok := ctx.Deadline(); ok && hasFallback {
-		directCtx, cancel := context.WithTimeout(ctx, min(6*time.Second, time.Until(deadline)/3))
-		defer cancel()
-		return s.query(directCtx, ruc)
-	}
-	return s.query(ctx, ruc)
-}
-
-func (s captureSource) recordPause(result sunatResult, now time.Time) {
+func (a *api) recordPause(result sunatResult, now time.Time) {
 	pause := result.pauseUntil
 	if pause.IsZero() && len(result.sections) == 0 && !result.absent {
 		pause = now.Add(sunatDefaultPause)
 	}
 	if !pause.IsZero() {
-		for prev := s.backoff.Load(); prev == nil || pause.After(*prev); prev = s.backoff.Load() {
-			if s.backoff.CompareAndSwap(prev, &pause) {
+		for prev := a.backoff.Load(); prev == nil || pause.After(*prev); prev = a.backoff.Load() {
+			if a.backoff.CompareAndSwap(prev, &pause) {
 				return
 			}
 		}

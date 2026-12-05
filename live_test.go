@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"io"
 	"net/http"
 	"os"
 	"testing"
@@ -57,99 +56,29 @@ func acceptanceAPI(t *testing.T) *api {
 func TestLiveRUC(t *testing.T) {
 	a := acceptanceAPI(t)
 	a.online = sunatOnline(publicSUNATURL, nil, 1)
-	baseURL, key := os.Getenv("SUNAT_GATEWAY_URL"), os.Getenv("SUNAT_GATEWAY_API_KEY")
-	if err := validateGatewayConfig(baseURL, key); err != nil {
-		t.Fatal(err)
-	}
-	var gatewayUsed bool
-	var cached *bool
-	if baseURL != "" {
-		fetch := gatewayOnline(baseURL, key, nil)
-		a.gateway = func(ctx context.Context, ruc string) sunatResult {
-			result := fetch(ctx, ruc)
-			gatewayUsed, cached = true, result.gatewayCached
-			return result
-		}
-	}
 	start := time.Now().Truncate(time.Second)
-	captured := verifyColdAndCached(t, a)
-	if gatewayUsed {
-		if cached == nil {
-			t.Fatal("el gateway no indicó si respondió desde su caché")
-		}
-		t.Logf("fuente=gateway desde_cache=%t consultado_en=%s", *cached, captured.Format(time.RFC3339Nano))
-		if *cached {
-			return
-		}
-	} else {
-		t.Logf("fuente=sunat consultado_en=%s", captured.Format(time.RFC3339Nano))
-	}
-	if captured.Before(start) {
-		t.Fatal("la fecha de la consulta nueva es anterior a esta ejecución")
+	if captured := verifyColdAndCached(t, a); captured.Before(start) {
+		t.Fatalf("la fecha de la consulta a SUNAT es anterior a esta ejecución: %s", captured)
 	}
 }
 
-func TestGatewayFallbackRedis(t *testing.T) {
+func TestSUNATCaptureRedis(t *testing.T) {
 	a := acceptanceAPI(t)
-	captured := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
-	directCalls, gatewayCalls := 0, 0
-	a.online = sunatOnline("https://portal.example.test", fixtureTransport(func(*http.Request) (string, int) {
-		directCalls++
-		return "", http.StatusForbidden
+	calls := 0
+	a.online = sunatOnline("https://portal.example.test/inicio", fixtureTransport(func(r *http.Request) (string, int) {
+		calls++
+		if r.Method == http.MethodGet {
+			return retryForm, http.StatusOK
+		}
+		action := r.PostFormValue("accion")
+		if action == "consPorRuc" {
+			return fullPortalFicha(r.PostFormValue("nroRuc")), http.StatusOK
+		}
+		return validSectionPage(action), http.StatusOK
 	}), 0)
-	a.gateway = gatewayOnline("https://gateway.example.test/scraper-sunat", "clave-de-prueba", retryTransport(func(r *http.Request) (*http.Response, error) {
-		gatewayCalls++
-		return gatewayHTTPResponse(r, http.StatusOK, validGatewayFixture(liveRUC, captured)), nil
-	}))
-	got := verifyColdAndCached(t, a)
-	if !got.Equal(captured) || directCalls != 1 || gatewayCalls != 1 {
-		t.Fatalf("fecha de consulta %s, llamadas al portal %d y al gateway %d", got, directCalls, gatewayCalls)
-	}
-}
-
-func gatewayHTTPResponse(r *http.Request, status int, body []byte) *http.Response {
-	return &http.Response{
-		Request: r, StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}},
-		Body: io.NopCloser(bytes.NewReader(body)),
-	}
-}
-
-func TestAPIRejectsInvalidGatewayResponse(t *testing.T) {
-	p, _ := samplePadron(t)
-	at := time.Now().UTC().Add(-time.Minute)
-	full := validGatewayFixture(testRUC, at)
-	var partial map[string]any
-	if err := json.Unmarshal(full, &partial); err != nil {
-		t.Fatal(err)
-	}
-	partial["secciones"] = partial["secciones"].([]any)[1:]
-	delete(partial["data"].(map[string]any)["extra_info"].(map[string]any), "getinfHis")
-	nineSections, err := json.Marshal(partial)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct {
-		name   string
-		status int
-		body   []byte
-	}{
-		{"nueve_secciones", http.StatusOK, nineSections},
-		{"otro_ruc", http.StatusOK, validGatewayFixture(gatewayTestRUC, at)},
-		{"acceso_denegado", http.StatusForbidden, full},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cache := &memoryCache{}
-			a := api{token: testToken, padron: p, cache: cache, ttl: time.Hour, timeout: time.Second, limiter: semaphore.NewWeighted(1)}
-			calls := 0
-			a.gateway = gatewayOnline("https://gateway.example.test", "clave-de-prueba", retryTransport(func(r *http.Request) (*http.Response, error) {
-				calls++
-				return gatewayHTTPResponse(r, tc.status, tc.body), nil
-			}))
-			assertUnavailable(t, perform(a.handler(), testRUC, testToken))
-			if calls != 1 || cache.writes[testRUC] != 0 || cache.writes[gatewayTestRUC] != 0 {
-				t.Fatalf("llamadas al gateway=%d, escrituras en caché=%v", calls, cache.writes)
-			}
-		})
+	verifyColdAndCached(t, a)
+	if calls != 1+len(sunatSections) {
+		t.Fatalf("se esperaba una consulta por página del portal, se hicieron %d llamadas", calls)
 	}
 }
 
@@ -189,8 +118,8 @@ func verifyColdAndCached(t *testing.T, a *api) time.Time {
 	if capture.Sections["ficha"].Status != "disponible" || ficha["ruc"] != liveRUC || name == "" {
 		t.Fatal("la ficha no corresponde al RUC solicitado")
 	}
-	a.online, a.gateway = nil, nil
-	if !bytes.Equal(first, query("Redis con ambas fuentes desactivadas")) {
+	a.online = nil
+	if !bytes.Equal(first, query("Redis con el portal desactivado")) {
 		t.Fatal("la respuesta recuperada de Redis difiere de la primera respuesta")
 	}
 	return capture.Fetched

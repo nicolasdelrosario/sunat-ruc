@@ -57,8 +57,8 @@ func run() error {
 		return errors.New("SUNAT_CACHE_TTL debe estar entre 1m y 168h")
 	}
 	timeout, err := time.ParseDuration(env("SUNAT_TIMEOUT", "30s"))
-	if err != nil || timeout < time.Second || timeout > 30*time.Second {
-		return errors.New("SUNAT_TIMEOUT debe estar entre 1s y 30s")
+	if err != nil || timeout < time.Second || timeout > time.Minute {
+		return errors.New("SUNAT_TIMEOUT debe estar entre 1s y 60s")
 	}
 	retries, err := strconv.Atoi(env("SUNAT_RETRIES", "1"))
 	if err != nil || retries < 0 || retries > 1 {
@@ -67,10 +67,6 @@ func run() error {
 	online, err := strconv.ParseBool(env("SUNAT_ONLINE", "true"))
 	if err != nil {
 		return errors.New("SUNAT_ONLINE debe ser true o false")
-	}
-	gatewayURL, gatewayKey := os.Getenv("SUNAT_GATEWAY_URL"), os.Getenv("SUNAT_GATEWAY_API_KEY")
-	if err := validateGatewayConfig(gatewayURL, gatewayKey); err != nil {
-		return err
 	}
 	if err = os.MkdirAll(dataDir, 0700); err != nil {
 		return err
@@ -87,9 +83,6 @@ func run() error {
 	service := api{token: token, padron: store, cache: cache, ttl: ttl, timeout: timeout, limiter: semaphore.NewWeighted(4)}
 	if online {
 		service.online = sunatOnline(publicSUNATURL, nil, retries)
-		if gatewayURL != "" {
-			service.gateway = gatewayOnline(gatewayURL, gatewayKey, nil)
-		}
 	}
 	server := &http.Server{
 		Addr:    net.JoinHostPort(env("LISTEN_HOST", "127.0.0.1"), env("PORT", "8080")),

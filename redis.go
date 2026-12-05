@@ -18,7 +18,8 @@ type redisCache struct {
 	address string
 }
 
-const cachePrefix = "sunat-ruc:v2:"
+// Only this namespace contains snapshots fetched exclusively from SUNAT.
+const cachePrefix = "sunat-ruc:v3:"
 const maxDetailSize = 8 << 20
 
 func (c redisCache) read(ctx context.Context, ruc string) (cacheEntry, error) {

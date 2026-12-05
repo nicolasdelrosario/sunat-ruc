@@ -155,6 +155,28 @@ func TestSUNATRetryAfterDateAndOverflow(t *testing.T) {
 	}
 }
 
+func fullPortalFicha(ruc string) string {
+	var main strings.Builder
+	main.WriteString(`<div class="list-group-item"><div><h4>Número de RUC:</h4></div><div><h4>`)
+	main.WriteString(ruc)
+	main.WriteString(` - EMPRESA DE PRUEBA</h4></div></div>`)
+	main.WriteString(testFichaFields)
+	main.WriteString(`<div class="list-group-item">
+		<h4>Fecha de Inscripción:</h4><p>29/05/2023</p>
+		<h4>Fecha de Inicio de Actividades:</h4><p>09/06/2023</p></div>
+		<div class="list-group-item">
+		<h4>Actividad(es) Económica(s):</h4><table><tr><td>Principal</td><td>Ejemplo</td></tr></table>
+		<h4>Sistema de Emisión:</h4><h4>MANUAL</h4></div>`)
+	main.WriteString(`<form action="/detalles" method="post"><input type="hidden" name="token" value="actualizado">`)
+	for _, section := range sunatSections[1:] {
+		main.WriteString(`<button name="accion" value="`)
+		main.WriteString(section.action)
+		main.WriteString(`">Consultar</button>`)
+	}
+	main.WriteString("</form>")
+	return main.String()
+}
+
 func TestSUNATFullLookup(t *testing.T) {
 	var calls []string
 	const search = `<form action="/consulta" method="post">
@@ -163,8 +185,6 @@ func TestSUNATFullLookup(t *testing.T) {
 		<select name="tipdoc"><option disabled value="otro">Otro</option><option value="1">DNI</option></select>
 		<input name="search2"><input name="excluido" disabled><input type="submit" name="enviar">
 		</form>`
-	const identity = `<div class="list-group-item"><div><h4>Número de RUC:</h4></div><div><h4>` +
-		testRUC + ` - EMPRESA DE PRUEBA</h4></div></div>`
 	transport := retryTransport(func(req *http.Request) (*http.Response, error) {
 		if req.Method == http.MethodGet {
 			calls = append(calls, "inicio")
@@ -189,22 +209,7 @@ func TestSUNATFullLookup(t *testing.T) {
 				!v.Has("search2") || v.Has("excluido") || v.Has("enviar") {
 				t.Fatalf("controles incorrectos: %v", v)
 			}
-			var main strings.Builder
-			main.WriteString(identity + testFichaFields)
-			main.WriteString(`<div class="list-group-item">
-				<h4>Fecha de Inscripción:</h4><p>29/05/2023</p>
-				<h4>Fecha de Inicio de Actividades:</h4><p>09/06/2023</p></div>
-				<div class="list-group-item">
-				<h4>Actividad(es) Económica(s):</h4><table><tr><td>Principal</td><td>Ejemplo</td></tr></table>
-				<h4>Sistema de Emisión:</h4><h4>MANUAL</h4></div>`)
-			main.WriteString(`<form action="/detalles" method="post"><input type="hidden" name="token" value="actualizado">`)
-			for _, section := range sunatSections[1:] {
-				main.WriteString(`<button name="accion" value="`)
-				main.WriteString(section.action)
-				main.WriteString(`">Consultar</button>`)
-			}
-			main.WriteString("</form>")
-			return retryResponse(req, 200, main.String()), nil
+			return retryResponse(req, 200, fullPortalFicha(testRUC)), nil
 		}
 		if req.URL.Path != "/detalles" || req.PostForm.Get("token") != "actualizado" || req.PostForm.Get("desRuc") != "EMPRESA DE PRUEBA" {
 			t.Fatalf("formulario de detalle incorrecto: %v", req.PostForm)

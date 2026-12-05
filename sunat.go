@@ -45,13 +45,12 @@ var sunatSections = []struct {
 }
 
 type sunatResult struct {
-	sections      map[string]detail
-	absent        bool
-	pauseUntil    time.Time
-	stage         string
-	failure       string
-	httpStatus    int
-	gatewayCached *bool
+	sections   map[string]detail
+	absent     bool
+	pauseUntil time.Time
+	stage      string
+	failure    string
+	httpStatus int
 }
 
 func (r sunatResult) failed(stage, reason string, status int) sunatResult {
