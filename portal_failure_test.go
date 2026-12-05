@@ -8,6 +8,10 @@ import (
 )
 
 func TestPortalFailureIdentifiesFirstFailedStep(t *testing.T) {
+	const lookupSDK = `<script src="/sunatrecaptcha/3.0.2/sunatrecaptcha3.js"></script>`
+	const lookupCaptcha = `function getTokenCaptcha3() {
+		grecaptcha.execute(site_key_sunat, {action: 'consultaRUC01'}).then(function(token) { enviaAceptar(token); });
+	}`
 	for _, tc := range []struct {
 		name, stage, reason string
 		step, status        int
@@ -17,6 +21,10 @@ func TestPortalFailureIdentifiesFirstFailedStep(t *testing.T) {
 		{"timeout", "entrada", "timeout", 1, 0, "", context.DeadlineExceeded},
 		{"conexión", "entrada", "transporte", 1, 0, "", syscall.ECONNRESET},
 		{"formulario ausente", "formulario", "formulario_invalido", 1, 200, "<p>Inicio</p>", nil},
+		{"SDK sin uso en la consulta", "formulario", "formulario_invalido", 1, 200, lookupSDK + `<script>grecaptcha.execute(key, {action: 'analytics'});</script>`, nil},
+		{"verificación sin activar", "formulario", "formulario_invalido", 1, 200, lookupSDK + "<script>" + lookupCaptcha + "</script>", nil},
+		{"verificación requerida para buscar RUC", "entrada", "verificacion", 1, 200, retryForm + lookupSDK + "<script>" + lookupCaptcha +
+			`btnAceptar.bind('click', function() { getTokenCaptcha3(); });</script>`, nil},
 		{"método desconocido", "formulario", "formulario_invalido", 1, 200, "<form method='patch'><input name='nroRuc'></form>", nil},
 		{"error de aplicación", "ficha", "pagina_error", 2, 200, "<p>Surgieron problemas al procesar la consulta.</p>", nil},
 		{"bloqueo HTTP", "ficha", "http", 2, 403, "", nil},

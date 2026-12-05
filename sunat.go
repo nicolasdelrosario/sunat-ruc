@@ -406,7 +406,14 @@ func ownerForm(page, control *html.Node) *html.Node {
 	return nil
 }
 
+var lookupCaptchaAction = regexp.MustCompile(`\bgrecaptcha\.execute\(\s*[^,()]+,\s*\{\s*action\s*:\s*["']consultaRUC01["']\s*\}`)
+
 func manualChallenge(page *html.Node) bool {
+	for _, script := range elements(page, "script") {
+		if code := script.FirstChild; code != nil && strings.Contains(code.Data, "getTokenCaptcha3();") && lookupCaptchaAction.MatchString(code.Data) {
+			return true
+		}
+	}
 	for _, node := range elements(page, "iframe", "input", "textarea", "div", "img") {
 		for _, key := range []string{"id", "name", "class", "src"} {
 			value := strings.ToLower(attr(node, key))

@@ -13,7 +13,9 @@ docker compose up -d --build --wait
 curl -i http://127.0.0.1:8080/health
 ```
 
-En el primer arranque, `/health` responde `503` mientras se importa el padrón. Cuando responda `200`, obtén el token y consulta un RUC de once dígitos.
+En el primer arranque, `/health` responde `503` mientras se importa el padrón. Un `200` confirma que el padrón está cargado. El formulario público de SUNAT exige reCAPTCHA al buscar un RUC. Mientras esa verificación esté activa, la API solo puede entregar el detalle si ya dispone de una captura completa en Redis. [Formulario público de SUNAT](https://e-consultaruc.sunat.gob.pe/cl-ti-itmrconsruc/FrameCriterioBusquedaWeb.jsp)
+
+Obtén el token y consulta un RUC de once dígitos.
 
 ```sh
 API_TOKEN="$(docker compose exec -T api sunat-ruc token)"
